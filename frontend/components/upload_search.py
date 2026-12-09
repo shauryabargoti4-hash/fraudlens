@@ -103,6 +103,38 @@ def render_upload_and_search(api_client: ClauseGuardAPIClient):
                         c4.metric("ChromaDB Indexing", "Failed ⚠️")
                         st.warning(f"ChromaDB indexing warning: {idx_err}")
 
+                    # ── Active-Document Isolation ──────────────────────────────
+                    # Store the newly uploaded document as the active document so
+                    # subsequent Q&A and search/review actions query ONLY this file by default.
+                    claim_doc_id = res.get("claim_document_id")
+                    saved_filename = res.get("filename") or uploaded_file.name
+                    total_chunks = res.get("total_chunks", 0)
+
+                    st.session_state["active_document_id"] = claim_doc_id
+                    st.session_state["active_filename"] = saved_filename
+                    st.session_state["active_document_chunks"] = total_chunks
+                    st.session_state["active_document_policy_id"] = policy_id_input
+                    st.session_state["active_document_claim_id"] = claim_id_arg
+                    st.session_state["active_document_type"] = doc_type
+
+                    uploaded_docs = st.session_state.setdefault("uploaded_documents", {})
+                    doc_key = f"{saved_filename}::{claim_doc_id or 'policy'}"
+                    uploaded_docs[doc_key] = {
+                        "label": f"📄 {saved_filename} ({total_chunks} chunks)",
+                        "claim_document_id": claim_doc_id,
+                        "filename": saved_filename,
+                        "total_chunks": total_chunks,
+                        "policy_id": policy_id_input,
+                        "claim_id": claim_id_arg,
+                        "document_type": doc_type,
+                    }
+                    st.session_state["active_doc_selector"] = doc_key
+
+                    st.info(
+                        f"✅ **Active document switched to `{saved_filename}`** "
+                        f"({total_chunks} chunks). Subsequent Q&A and Semantic Search queries will search ONLY this file by default."
+                    )
+
                 except APIClientError as e:
                     st.error(f"Upload failed: {e}")
                 except Exception as e:
@@ -115,9 +147,21 @@ def render_upload_and_search(api_client: ClauseGuardAPIClient):
         st.markdown(
             """
             Query the ChromaDB vector store (`clauseguard_policies` collection) using natural language.
-            Retrieval uses dense semantic embeddings with strict policy and claim boundary filtering.
+            Retrieval enforces strict document scoping and keyword-boost reranking.
             """
         )
+
+        active_fn = st.session_state.get("active_filename")
+        active_doc_id = st.session_state.get("active_document_id")
+        active_chunks_cnt = st.session_state.get("active_document_chunks", 0)
+
+        scope_to_active = False
+        if active_fn:
+            scope_to_active = st.checkbox(
+                f"🔒 Scope search strictly to Active Document: `{active_fn}` ({active_chunks_cnt} chunks)",
+                value=True,
+                key="search_scope_active_doc",
+            )
 
         col_q, col_k = st.columns([3, 1])
         with col_q:
@@ -149,12 +193,16 @@ def render_upload_and_search(api_client: ClauseGuardAPIClient):
                     p_id = filter_policy_id if filter_policy_id > 0 else None
                     c_id = filter_claim_id if filter_claim_id > 0 else None
                     d_type = filter_doc_type if filter_doc_type != "(All Types)" else None
+                    doc_id_filter = active_doc_id if scope_to_active else None
+                    fn_filter = active_fn if scope_to_active else None
 
                     res = api_client.search_documents(
                         query=query.strip(),
                         top_k=top_k,
                         policy_id=p_id,
                         claim_id=c_id,
+                        claim_document_id=doc_id_filter,
+                        filename=fn_filter,
                         document_type=d_type,
                     )
 
@@ -162,17 +210,19 @@ def render_upload_and_search(api_client: ClauseGuardAPIClient):
                     st.markdown(f"**Found {len(items)} matching chunks:**")
 
                     if not items:
-                        st.info("No matching chunks found for the given query and filters.")
+                        st.info("No matching chunks found for the selected document and filters.")
 
                     for idx, item in enumerate(items, 1):
                         score = item.get("similarity_score")
-                        score_label = f"Distance: {score:.4f}" if score is not None else "Distance: N/A"
+                        score_label = f"Score: {score:.4f}" if score is not None else "Score: N/A"
+                        item_fn = item.get("filename") or item.get("metadata", {}).get("filename") or "—"
 
-                        title = f"#{idx} [{item.get('document_type', 'doc')}] {item.get('clause_or_section_ref') or 'General Section'}"
+                        title = f"#{idx} [{item_fn}] {item.get('clause_or_section_ref') or 'General Section'}"
                         with st.expander(f"{title} — {score_label}", expanded=(idx <= 2)):
                             st.markdown(
                                 f"""
                                 <div style="font-size: 0.85rem; color: #64748B; margin-bottom: 8px;">
+                                    <strong>File:</strong> {item_fn} |
                                     <strong>Chunk ID:</strong> {item.get('chunk_id')} |
                                     <strong>Page:</strong> {item.get('page_number', 1)} |
                                     <strong>Policy ID:</strong> {item.get('policy_id')} |
@@ -183,7 +233,7 @@ def render_upload_and_search(api_client: ClauseGuardAPIClient):
                             )
                             st.code(item.get("text", ""), language="text")
 
-                    st.caption("ℹ️ Retrieval scores reflect dense embedding vector distance, not probability of fraud or legal certainty.")
+                    st.caption("ℹ️ Retrieval scores reflect semantic similarity + keyword-overlap boost.")
 
                 except APIClientError as e:
                     st.error(f"Search failed: {e}")

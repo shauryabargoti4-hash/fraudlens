@@ -85,9 +85,13 @@ def render_sample_case_loader(api_client: ClauseGuardAPIClient):
                 status.update(label="Sample Case Audited Successfully!", state="complete", expanded=False)
                 st.success(f"Audit completed for Claim CLM-2026-8801 (Report ID: {report.get('report_id', target_claim_id)})!")
 
-                # Store report in session state for instant view
+                # Store report & active sample policy in session state
                 st.session_state["active_report"] = report
                 st.session_state["active_claim_id"] = target_claim_id
+                st.session_state["active_document_id"] = None
+                st.session_state["active_filename"] = "apex_shield_policy.pdf"
+                st.session_state["active_document_policy_id"] = 1
+                st.session_state["active_document_claim_id"] = target_claim_id
 
             except APIClientError as e:
                 status.update(label="Analysis Failed", state="error")

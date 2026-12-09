@@ -101,7 +101,26 @@ def render_exhibition_demo(api_client: ClauseGuardAPIClient):
                             document_type="other",
                             policy_id=1,  # Associated under default portfolio
                         )
-                        st.success(f"Agreement indexed! Created {res.get('total_chunks', 0)} searchable clause chunks.")
+                        saved_fn = res.get("filename") or "sample_redacted_rent_agreement.txt"
+                        total_c = res.get("total_chunks", 0)
+                        st.session_state["active_document_id"] = res.get("claim_document_id")
+                        st.session_state["active_filename"] = saved_fn
+                        st.session_state["active_document_chunks"] = total_c
+                        st.session_state["active_document_policy_id"] = 1
+                        st.session_state["active_document_claim_id"] = None
+                        uploaded_docs = st.session_state.setdefault("uploaded_documents", {})
+                        doc_key = f"{saved_fn}::{res.get('claim_document_id') or 'policy'}"
+                        uploaded_docs[doc_key] = {
+                            "label": f"📄 {saved_fn} ({total_c} chunks)",
+                            "claim_document_id": res.get("claim_document_id"),
+                            "filename": saved_fn,
+                            "total_chunks": total_c,
+                            "policy_id": 1,
+                            "claim_id": None,
+                            "document_type": "other",
+                        }
+                        st.session_state["active_doc_selector"] = doc_key
+                        st.success(f"Agreement indexed! Created {total_c} searchable clause chunks and set as Active Document.")
                     except Exception as e:
                         st.error(f"Ingestion failed: {e}")
 
@@ -127,6 +146,7 @@ def render_exhibition_demo(api_client: ClauseGuardAPIClient):
                         search_res = api_client.search_documents(
                             query=custom_query.strip(),
                             top_k=3,
+                            filename="sample_redacted_rent_agreement.txt",
                             document_type="other",
                         )
                         results = search_res.get("results", [])

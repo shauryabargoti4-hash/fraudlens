@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.core.config import get_settings, Settings
 from backend.core.database import get_db
@@ -28,6 +29,7 @@ from backend.schemas.document_chunk import (
     DocumentSearchResponse,
 )
 from backend.services.clause_chunker import chunk_document
+from backend.services.llm_provider import BaseLLMProvider, get_llm_provider
 from backend.services.pdf_parser import extract_document
 from backend.services.vector_store import VectorStore, get_vector_store
 
@@ -37,6 +39,11 @@ router = APIRouter()
 def get_vector_store_dep() -> VectorStore:
     """Dependency provider for ChromaDB vector store."""
     return get_vector_store()
+
+
+def get_llm_provider_dep() -> BaseLLMProvider:
+    """Dependency provider for LLM provider."""
+    return get_llm_provider()
 
 
 def sanitize_filename(filename: str) -> str:
@@ -316,8 +323,12 @@ def search_documents(
                 detail=f"Claim with ID {search_req.claim_id} not found.",
             )
 
-    # Construct metadata filters
+    # Construct metadata filters (preserve exact structure expected by existing search tests)
     filter_conditions = []
+    if search_req.claim_document_id is not None:
+        filter_conditions.append({"claim_document_id": int(search_req.claim_document_id)})
+    if search_req.filename is not None and search_req.filename.strip():
+        filter_conditions.append({"filename": search_req.filename.strip()})
     if search_req.policy_id is not None:
         filter_conditions.append({"policy_id": int(search_req.policy_id)})
     if search_req.claim_id is not None:
@@ -348,6 +359,7 @@ def search_documents(
         DocumentSearchResultItem(
             chunk_id=r.chunk_id,
             document_id=r.document_id,
+            filename=r.filename or (r.metadata.get("filename") if r.metadata else None) or None,
             text=r.text,
             policy_id=r.policy_id,
             claim_id=r.claim_id,
@@ -367,3 +379,193 @@ def search_documents(
         total_results=len(items),
         results=items,
     )
+
+
+_QA_STOPWORDS = {
+    "the", "and", "for", "are", "was", "were", "with", "this", "that",
+    "from", "have", "has", "had", "does", "did", "not", "into", "any",
+    "can", "will", "about", "there", "what", "when", "where", "which",
+    "who", "how", "why", "per", "all", "its", "their", "our", "your",
+    "uploaded", "document", "clause", "section", "based", "following",
+}
+
+
+def _compute_highlight_terms(question: str, answer: str, chunk_text: str) -> list[str]:
+    """Return deduplicated keywords from question/answer present in chunk_text."""
+    candidate_tokens = re.findall(r"[a-zA-Z0-9]{3,}", f"{question} {answer}".lower())
+    chunk_lower = (chunk_text or "").lower()
+    chunk_words = set(re.findall(r"[a-zA-Z0-9]{2,}", chunk_lower))
+    seen: list[str] = []
+    for tok in candidate_tokens:
+        if tok in _QA_STOPWORDS:
+            continue
+        if tok not in seen and (tok in chunk_words or tok in chunk_lower):
+            seen.append(tok)
+    return seen
+
+
+class DocumentAskRequest(BaseModel):
+    question: str = Field(..., min_length=1, description="Question about uploaded documents")
+    top_k: int = Field(4, ge=1, le=20, description="Number of relevant chunks to retrieve")
+    policy_id: Optional[int] = Field(None, description="Optional policy ID filter")
+    claim_id: Optional[int] = Field(None, description="Optional claim ID filter")
+    claim_document_id: Optional[int] = Field(None, description="Specific uploaded document ID to scope query to")
+    filename: Optional[str] = Field(None, description="Filename to scope query to (strict match)")
+    document_type: Optional[str] = Field(None, description="Optional document type filter")
+
+
+@router.post(
+    "/ask",
+    summary="Ask a question grounded in uploaded document chunks (strict document-scoped)",
+)
+async def ask_documents(
+    ask_req: DocumentAskRequest,
+    vector_store: VectorStore = Depends(get_vector_store_dep),
+    llm_provider: BaseLLMProvider = Depends(get_llm_provider_dep),
+):
+    question_clean = ask_req.question.strip()
+    if not question_clean:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Question must not be empty.",
+        )
+
+    filename_clean = ask_req.filename.strip() if ask_req.filename and ask_req.filename.strip() else None
+    doc_type_clean = (
+        ask_req.document_type.strip()
+        if ask_req.document_type and ask_req.document_type.strip()
+        else None
+    )
+
+    has_scope = any([
+        ask_req.claim_document_id is not None,
+        filename_clean is not None,
+        ask_req.policy_id is not None,
+        ask_req.claim_id is not None,
+        doc_type_clean is not None,
+    ])
+
+    try:
+        if has_scope:
+            # STRICT scoped retrieval — never falls back to global collection search
+            raw_results = vector_store.query_scoped(
+                query_text=question_clean,
+                top_k=ask_req.top_k,
+                claim_document_id=ask_req.claim_document_id,
+                filename=filename_clean,
+                policy_id=ask_req.policy_id,
+                claim_id=ask_req.claim_id,
+                document_type=doc_type_clean,
+            )
+        else:
+            raw_results = vector_store.query_similar(
+                query_text=question_clean,
+                top_k=ask_req.top_k,
+                apply_keyword_boost=True,
+            )
+    except Exception as e:
+        logger.error(f"Document Q&A retrieval failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve relevant document chunks.",
+        )
+
+    if not raw_results:
+        scope_parts = []
+        if filename_clean:
+            scope_parts.append(f"filename='{filename_clean}'")
+        if ask_req.claim_document_id is not None:
+            scope_parts.append(f"claim_document_id={ask_req.claim_document_id}")
+        if ask_req.policy_id is not None:
+            scope_parts.append(f"policy_id={ask_req.policy_id}")
+        if ask_req.claim_id is not None:
+            scope_parts.append(f"claim_id={ask_req.claim_id}")
+        scope_note = f" ({', '.join(scope_parts)})" if scope_parts else ""
+        return {
+            "question": question_clean,
+            "grounded": False,
+            "answer": f"No indexed chunks found for the selected document{scope_note}.",
+            "model_used": None,
+            "fallback_used": False,
+            "citations": [],
+            "sources": [],
+        }
+
+    # Format retrieved chunks for strict grounded LLM prompting
+    context_blocks = []
+    excerpts = []
+    for idx, r in enumerate(raw_results, 1):
+        fname = r.filename or (r.metadata.get("filename") if r.metadata else None) or "uploaded_document"
+        ref = r.clause_or_section_ref or f"Page {r.page_number}"
+        context_blocks.append(
+            f"[{idx}] File: {fname} | Ref: {ref} | Page: {r.page_number}\n{r.text}"
+        )
+        if idx <= 4:
+            snippet = " ".join((r.text or "").split())
+            if len(snippet) > 350:
+                snippet = snippet[:347].rstrip() + "..."
+            excerpts.append(f"[{idx}] ({ref}, p. {r.page_number}): {snippet}")
+
+    system_instruction = (
+        "You are ClauseGuard Document Q&A Assistant. Answer ONLY using the provided retrieved "
+        "document excerpts. Never invent rules, never assume silence implies a prohibition or "
+        "requirement, and cite exact clause_or_section_ref and page_number for every claim."
+    )
+    prompt = (
+        f"Question: {question_clean}\n\n"
+        "Retrieved Excerpts:\n"
+        + "\n\n".join(context_blocks)
+        + "\n\nProvide a concise, grounded answer citing exact clause references and page numbers."
+    )
+
+    llm_resp = llm_provider.generate_text(
+        prompt=prompt,
+        system_instruction=system_instruction,
+    )
+    model_used = llm_resp.model_used or "mock-offline"
+    fallback_used = bool(llm_resp.fallback_used)
+
+    # In offline MockLLMProvider default mode, return a grounded excerpt summary
+    # alongside the model indicator so offline exhibition demos show real document text.
+    raw_llm_text = (llm_resp.text or "").strip() if llm_resp.success else ""
+    is_default_mock = (
+        not raw_llm_text
+        or raw_llm_text.startswith("Mock generation response for ClauseGuard.")
+    )
+    if is_default_mock:
+        answer = (
+            f"Based on the retrieved excerpts for '{question_clean}':\n\n"
+            + "\n\n".join(excerpts)
+        )
+    else:
+        answer = raw_llm_text
+
+    citations = []
+    for r in raw_results:
+        fname = r.filename or (r.metadata.get("filename") if r.metadata else None) or None
+        highlights = _compute_highlight_terms(question_clean, answer, r.text)
+        citations.append(
+            {
+                "chunk_id": r.chunk_id,
+                "document_id": r.document_id,
+                "filename": fname,
+                "policy_id": r.policy_id,
+                "claim_id": r.claim_id,
+                "document_type": r.document_type,
+                "clause_or_section_ref": r.clause_or_section_ref,
+                "page_number": r.page_number,
+                "similarity_score": r.similarity_score,
+                "text": r.text,
+                "highlight_terms": highlights,
+            }
+        )
+
+    return {
+        "question": question_clean,
+        "grounded": True,
+        "answer": answer,
+        "model_used": model_used,
+        "fallback_used": fallback_used,
+        "citations": citations,
+        "sources": citations,
+    }

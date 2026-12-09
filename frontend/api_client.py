@@ -229,13 +229,19 @@ class ClauseGuardAPIClient:
         top_k: int = 10,
         policy_id: Optional[int] = None,
         claim_id: Optional[int] = None,
+        claim_document_id: Optional[int] = None,
+        filename: Optional[str] = None,
         document_type: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Performs semantic vector search against ChromaDB."""
+        """Performs strict document-scoped semantic vector search against ChromaDB."""
         payload: Dict[str, Any] = {
             "query": query,
             "top_k": top_k,
         }
+        if claim_document_id is not None:
+            payload["claim_document_id"] = claim_document_id
+        if filename:
+            payload["filename"] = filename
         if policy_id is not None:
             payload["policy_id"] = policy_id
         if claim_id is not None:
@@ -243,6 +249,33 @@ class ClauseGuardAPIClient:
         if document_type:
             payload["document_type"] = document_type
         return self._post("/documents/search", json_data=payload)
+
+    def ask_document(
+        self,
+        question: str,
+        top_k: int = 4,
+        policy_id: Optional[int] = None,
+        claim_id: Optional[int] = None,
+        claim_document_id: Optional[int] = None,
+        filename: Optional[str] = None,
+        document_type: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Asks a grounded question strictly scoped to the selected document."""
+        payload: Dict[str, Any] = {
+            "question": question,
+            "top_k": top_k,
+        }
+        if claim_document_id is not None:
+            payload["claim_document_id"] = claim_document_id
+        if filename:
+            payload["filename"] = filename
+        if policy_id is not None:
+            payload["policy_id"] = policy_id
+        if claim_id is not None:
+            payload["claim_id"] = claim_id
+        if document_type:
+            payload["document_type"] = document_type
+        return self._post("/documents/ask", json_data=payload)
 
     # --------------------------------------------------------------------------
     # Exhibition Showcase & Demo Reset (Wave 6)

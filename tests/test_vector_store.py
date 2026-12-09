@@ -170,3 +170,138 @@ def test_delete_claim_vectors(temp_vector_store: VectorStore):
     temp_vector_store.delete_claim_vectors(claim_id=20)
     assert temp_vector_store.count() == 1
     assert temp_vector_store.query_similar("collision")[0].chunk_id == 104
+
+
+# ---------------------------------------------------------------------------
+# New: Strict cross-document isolation tests (added for scoped retrieval fix)
+# ---------------------------------------------------------------------------
+
+def _create_insurance_chunks():
+    return [
+        DocumentChunk(
+            id=201,
+            claim_document_id=50,
+            policy_id=5,
+            claim_id=None,
+            chunk_index=0,
+            clause_or_section_ref="A.1",
+            page_number=1,
+            text="The deductible for inpatient hospital care is $500 per admission.",
+            metadata_json={"document_type": "policy_document", "filename": "health_policy.pdf"},
+        ),
+    ]
+
+
+def _create_rent_chunks():
+    return [
+        DocumentChunk(
+            id=301,
+            claim_document_id=60,
+            policy_id=None,
+            claim_id=None,
+            chunk_index=0,
+            clause_or_section_ref="Clause 3",
+            page_number=1,
+            text="Monthly rent of INR 25000 is due on the 5th. Security deposit equals three months rent.",
+            metadata_json={"document_type": "other", "filename": "rent_agreement.pdf"},
+        ),
+    ]
+
+
+def test_query_scoped_no_cross_document_leak(temp_vector_store: VectorStore):
+    """Indexing two documents: querying rent scope never returns health insurance chunks."""
+    temp_vector_store.upsert_chunks(_create_insurance_chunks() + _create_rent_chunks())
+
+    rent_results = temp_vector_store.query_scoped(
+        query_text="rent deposit notice",
+        top_k=10,
+        claim_document_id=60,
+    )
+    for r in rent_results:
+        assert r.chunk_id != 201, "Health insurance chunk leaked into rent-scoped query!"
+        assert r.document_id == 60
+
+
+def test_query_scoped_nonexistent_returns_empty_not_global(temp_vector_store: VectorStore):
+    """Scoped query for a non-existent document_id returns [] not global results."""
+    temp_vector_store.upsert_chunks(_create_insurance_chunks() + _create_rent_chunks())
+
+    results = temp_vector_store.query_scoped(
+        query_text="rent deductible",
+        top_k=10,
+        claim_document_id=9999,
+    )
+    assert results == [], f"Expected [], got {len(results)} results (global fallback detected!)"
+
+
+def test_keyword_boost_rerank_surfaces_matching_term(temp_vector_store: VectorStore):
+    """Keyword boost should place the chunk with the query term first."""
+    temp_vector_store.upsert_chunks(_create_rent_chunks())
+
+    results = temp_vector_store.query_scoped(
+        query_text="rent",
+        top_k=5,
+        claim_document_id=60,
+    )
+    assert len(results) >= 1
+    assert "rent" in results[0].text.lower()
+
+
+def test_query_scoped_requires_filter(temp_vector_store: VectorStore):
+    """query_scoped must raise ValueError with no filters."""
+    import pytest
+    with pytest.raises(ValueError):
+        temp_vector_store.query_scoped(query_text="test", top_k=3)
+
+
+def test_query_scoped_by_filename_isolation(temp_vector_store: VectorStore):
+    """Querying with filename='rent_agreement.pdf' returns ONLY rent chunks and zero health chunks."""
+    temp_vector_store.upsert_chunks(_create_insurance_chunks() + _create_rent_chunks())
+
+    results = temp_vector_store.query_scoped(
+        query_text="deductible rent deposit",
+        top_k=10,
+        filename="rent_agreement.pdf",
+    )
+    assert len(results) == 1
+    assert results[0].chunk_id == 301
+    assert results[0].filename == "rent_agreement.pdf"
+
+
+def test_keyword_boost_rerank_across_many_chunks(temp_vector_store: VectorStore):
+    """Even with multiple distractor chunks under MockEmbeddingProvider, exact keyword 'rent' ranks #1."""
+    distractors = [
+        DocumentChunk(
+            id=400 + i,
+            claim_document_id=70,
+            policy_id=None,
+            claim_id=None,
+            chunk_index=i,
+            clause_or_section_ref=f"Clause {i}",
+            page_number=1,
+            text=f"Standard maintenance covenant item {i} covering painting and fixtures.",
+            metadata_json={"document_type": "other", "filename": "lease_full.pdf"},
+        )
+        for i in range(1, 10)
+    ]
+    target = DocumentChunk(
+        id=499,
+        claim_document_id=70,
+        policy_id=None,
+        claim_id=None,
+        chunk_index=10,
+        clause_or_section_ref="Clause 10",
+        page_number=2,
+        text="The monthly rent is INR 30,000 payable on the first day of every calendar month.",
+        metadata_json={"document_type": "other", "filename": "lease_full.pdf"},
+    )
+    temp_vector_store.upsert_chunks(distractors + [target])
+
+    results = temp_vector_store.query_scoped(
+        query_text="monthly rent",
+        top_k=3,
+        filename="lease_full.pdf",
+    )
+    assert len(results) == 3
+    assert results[0].chunk_id == 499
+    assert "rent" in results[0].text.lower()

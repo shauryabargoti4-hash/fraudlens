@@ -58,6 +58,8 @@ class DocumentSearchRequest(BaseSchema):
     top_k: int = Field(5, ge=1, le=50, description="Maximum number of chunks to return")
     policy_id: Optional[int] = Field(None, description="Optional policy ID filter")
     claim_id: Optional[int] = Field(None, description="Optional claim ID filter")
+    claim_document_id: Optional[int] = Field(None, description="Optional specific ClaimDocument ID filter")
+    filename: Optional[str] = Field(None, description="Optional exact filename filter")
     document_type: Optional[str] = Field(None, description="Optional document type filter")
 
 
@@ -66,6 +68,7 @@ class DocumentSearchResultItem(BaseSchema):
 
     chunk_id: int
     document_id: Optional[int] = None
+    filename: Optional[str] = None
     text: str
     policy_id: Optional[int] = None
     claim_id: Optional[int] = None
