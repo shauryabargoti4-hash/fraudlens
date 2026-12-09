@@ -4,7 +4,7 @@
 
 - ClauseGuard: AI-powered insurance claim auditing tool. FastAPI backend + frontend UI.
 - Target use case: demo/exhibition (header-based RBAC with no real auth is acceptable for this audience).
-- User wants to develop a new frontend separately without disturbing the existing backend; read-only audit completed and awaiting approval.
+- Direction: build a new React frontend in isolation; Streamlit remains until parity, then retire as a separate step.
 
 ## Brand personality & voice
 
@@ -12,21 +12,20 @@
 
 ## Visual design & UX direction
 
-- Current UI is a Streamlit dashboard (`streamlit_app.py`) with core flows: dashboard overview, document upload & search, claim analysis/audit report view.
-- Any new frontend should mirror these flows and the backend's RBAC model (send `X-User-Role` / `X-User-Name` headers like `frontend/api_client.py` does).
+- New frontend must mirror Streamlit flows: dashboard overview, document upload & search, claim analysis/audit report view.
+- RBAC UI pattern: role switcher state via `useRoleContext`; every API call sends `X-User-Role` / `X-User-Name` headers like `frontend/api_client.py`.
 
 ## Decisions, constraints & rationale
 
-- Backend: FastAPI + Uvicorn, entry `backend/main.py`, port 8000, app `backend.main:app`. Routers under `backend/api/v1/endpoints/` (system, policies, claims, documents, reports), prefix `/api/v1`; Swagger at `/docs`.
-- API surface: policy CRUD + clause extraction; claim CRUD, analyze, batch-audit, analysis, verdict override; document upload/search/ask/chunks; report PDF export + override; health/status/reset-demo.
-- Database: SQLite via SQLAlchemy at `./storage/clauseguard.db` — NOT Supabase/Postgres. Do not migrate or create a DB.
-- Document pipeline: PDF parsing (PyMuPDF/pdfplumber/pytesseract OCR), clause chunking, embeddings (Gemini or mock), ChromaDB vector store. AI workflow: LangGraph claim analysis chain (retrieval → rule extraction → reviewer gate → analyzer → recommendation gate → report persistence).
-- Existing frontend is Streamlit (port 8501), not React; no JS project exists (no package.json/vite config). Only dependency file: `requirements.txt`.
-- No frontend/backend conflicts: CORS already whitelists `localhost:3000` and Streamlit ports; ports 3000/5173 free; docker-compose wires only backend + Streamlit.
-- Agreed direction: build React app in isolated folder (proposed `frontend-react/`, Vite + TypeScript) with its own `package.json`; consume `http://localhost:8000/api/v1` unchanged; leave Streamlit until parity, then retire as separate step.
-- Constraint: no edits/creates to backend, no API changes, no dependency installs into existing project.
+- Backend (unchanged, read-only reference): FastAPI + Uvicorn, `backend/main.py`, port 8000, routers under `backend/api/v1/endpoints/`, prefix `/api/v1`, Swagger at `/docs`. SQLite at `./storage/clauseguard.db` — not Supabase/Postgres, do not migrate.
+- API surface: policy CRUD + clause extraction; claim CRUD, analyze, batch-audit, analysis, verdict override; document upload/search/ask/chunks; report PDF export + override; health/status/reset-demo. PDF export returns binary — not plain JSON.
+- Pipeline: PDF parsing (PyMuPDF/pdfplumber/pytesseract OCR), chunking, embeddings (Gemini or mock), ChromaDB; LangGraph analysis chain (retrieval → rule extraction → reviewer gate → analyzer → recommendation gate → report persistence).
+- Repo protection (hard constraint): never modify `backend/`, `streamlit_app.py`, `frontend/`, API routes/schemas, SQLite DB, Dockerfiles, docker-compose.yml, `requirements.txt`, ML/LangGraph workflows; no deletions/renames; changes only inside `frontend-react/`.
+- Approved architecture: `frontend-react/` with React 18 + Vite 5 + TypeScript + Tailwind CSS 3 + lucide-react, own `package.json`; Vite dev server pinned to port 3000 (CORS already allows it). API base `http://127.0.0.1:8000/api/v1`, overridable via `VITE_CLAUSEGUARD_API_URL`.
+- Foundation built and verified (tsc + production build pass): config in `src/config.ts`; typed schemas in `src/types/api.ts` mirroring real Pydantic schemas and exact enum values; centralized `src/services/apiClient.ts` mirroring Streamlit client's endpoints, headers, and error handling — no invented endpoints/fields; hooks `useSystemStatus`, `useRoleContext`. Empty `components/`, `pages/`, `assets/` dirs pending first views (tooling drops empty dirs).
+- Incremental approach: foundation first, dashboard views next — not yet implemented.
 
 ## Open questions & assumptions
 
-- Awaiting user approval of the React/Vite/TS proposal in `frontend-react/` before creating anything.
-- Unresolved: whether to remove/retire Streamlit and its docker-compose service later; frontend stack preferences beyond the proposed Vite + TS; desired auth story beyond header-based RBAC.
+- Next step pending user go-ahead: build dashboard views (system overview, upload & search, audit report) on the new foundation.
+- Unresolved: whether/when to remove Streamlit and its docker-compose service; auth story beyond header-based RBAC; any specific visual/brand preferences (none expressed yet).
