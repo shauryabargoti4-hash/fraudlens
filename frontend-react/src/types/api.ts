@@ -1,5 +1,14 @@
 export type PolicyStatus = 'active' | 'expired' | 'terminated' | 'draft';
 
+export type ClauseType =
+  | 'exclusion'
+  | 'sub_limit'
+  | 'waiting_period'
+  | 'deductible'
+  | 'mandatory_document'
+  | 'coverage_scope'
+  | 'general_condition';
+
 export type ClaimStatus = 'submitted' | 'under_review' | 'flagged' | 'approved' | 'rejected';
 
 export type DocumentType =
@@ -26,13 +35,13 @@ export type FindingType =
 
 export type FindingSeverity = 'low' | 'medium' | 'high' | 'critical';
 
-export type AdvisoryVerdict = 'TAKE' | 'REVIEW_REQUIRED' | 'DO_NOT_TAKE';
-
 export type UserRole = 'AUDITOR' | 'SENIOR_ADJUDICATOR';
+
+export type AdvisoryVerdict = 'TAKE' | 'REVIEW_REQUIRED' | 'DO_NOT_TAKE';
 
 export interface ComponentStatus {
   name: string;
-  status: string;
+  status: 'healthy' | 'degraded' | 'unavailable' | string;
   details?: string | null;
 }
 
@@ -72,6 +81,43 @@ export interface MessageResponse {
   details?: Record<string, unknown> | null;
 }
 
+export interface PolicyClause {
+  id: number;
+  policy_id: number;
+  clause_code: string;
+  clause_type: ClauseType;
+  title: string;
+  clause_text: string;
+  limit_amount?: number | null;
+  waiting_period_days?: number | null;
+  deductible_amount?: number | null;
+  applicable_categories?: string | null;
+  ambiguity_score: number;
+  ambiguity_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Policy {
+  id: number;
+  policy_number: string;
+  title: string;
+  insurer_name: string;
+  policyholder_name: string;
+  policy_type: string;
+  effective_date: string;
+  expiration_date: string;
+  premium_amount: number;
+  max_coverage_limit: number;
+  status: PolicyStatus;
+  metadata_json?: Record<string, unknown> | null;
+  document_path?: string | null;
+  raw_text?: string | null;
+  clauses: PolicyClause[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ClaimDocument {
   id: number;
   claim_id: number;
@@ -105,42 +151,29 @@ export interface Claim {
   updated_at: string;
 }
 
-export interface DocumentChunkResponse {
+export interface DocumentChunk {
   id: number;
+  document_id: number;
   chunk_index: number;
-  clause_or_section_ref?: string | null;
-  page_number: number;
-  text: string;
-  metadata_json: Record<string, unknown>;
-  claim_document_id?: number | null;
-  policy_id?: number | null;
-  claim_id?: number | null;
+  chunk_text: string;
+  metadata_json?: Record<string, unknown> | null;
   created_at: string;
 }
 
 export interface DocumentChunkListResponse {
-  document_id?: number | null;
-  policy_id?: number | null;
-  claim_id?: number | null;
+  document_id: number;
+  chunks: DocumentChunk[];
   total_chunks: number;
-  chunks: DocumentChunkResponse[];
 }
 
 export interface DocumentUploadResponse {
-  status: string;
-  message: string;
-  claim_document_id?: number | null;
-  policy_id?: number | null;
-  claim_id?: number | null;
+  document_id: number;
   filename: string;
-  file_path: string;
-  file_hash: string;
+  document_type: DocumentType;
   page_count: number;
   ocr_applied: boolean;
   total_chunks: number;
-  indexed_in_vector_store: boolean;
-  indexing_error?: string | null;
-  chunks: DocumentChunkResponse[];
+  vector_indexed: boolean;
 }
 
 export interface DocumentSearchRequest {
@@ -150,163 +183,86 @@ export interface DocumentSearchRequest {
   claim_id?: number;
   claim_document_id?: number;
   filename?: string;
-  document_type?: string;
+  document_type?: DocumentType;
 }
 
-export interface DocumentSearchResultItem {
+export interface DocumentSearchResult {
   chunk_id: number;
-  document_id?: number | null;
-  filename?: string | null;
-  text: string;
-  policy_id?: number | null;
-  claim_id?: number | null;
-  document_type: string;
-  clause_or_section_ref?: string | null;
-  page_number: number;
-  chunk_index: number;
-  similarity_score?: number | null;
-  distance?: number | null;
-  metadata: Record<string, unknown>;
+  document_id: number;
+  filename: string;
+  chunk_text: string;
+  similarity_score: number;
 }
 
 export interface DocumentSearchResponse {
   query: string;
+  results: DocumentSearchResult[];
   total_results: number;
-  results: DocumentSearchResultItem[];
-}
-
-export interface DocumentAskRequest {
-  question: string;
-  top_k?: number;
-  policy_id?: number;
-  claim_id?: number;
-  claim_document_id?: number;
-  filename?: string;
-  document_type?: string;
-}
-
-export interface AskCitation {
-  chunk_id: number;
-  document_id?: number | null;
-  filename?: string | null;
-  policy_id?: number | null;
-  claim_id?: number | null;
-  document_type?: string;
-  clause_or_section_ref?: string | null;
-  page_number: number;
-  similarity_score?: number | null;
-  text: string;
-  highlight_terms: string[];
 }
 
 export interface DocumentAskResponse {
   question: string;
-  grounded: boolean;
   answer: string;
-  model_used?: string | null;
-  fallback_used: boolean;
-  citations: AskCitation[];
-  sources: AskCitation[];
+  sources: DocumentSearchResult[];
 }
 
-export interface BatchClaimAuditRequest {
-  claim_ids?: number[] | null;
-  policy_id?: number | null;
+export interface BatchAuditRequest {
+  claim_ids?: number[];
+  policy_id?: number;
 }
 
-export interface BatchClaimItemResult {
+export interface BatchAuditResult {
   claim_id: number;
-  claim_number?: string | null;
-  status: string;
-  verdict?: string | null;
-  risk_score?: number | null;
-  report_id?: number | null;
-  error_message?: string | null;
+  success: boolean;
+  report_id?: number;
+  error?: string;
 }
 
 export interface BatchClaimAuditResponse {
   total_claims: number;
-  processed_count: number;
-  successful_count: number;
-  failed_count: number;
-  verdict_counts: Record<string, number>;
-  results: BatchClaimItemResult[];
-}
-
-export interface CalculationSummary {
-  claimed_amount: number;
-  total_billed_amount: number;
-  room_sub_limit_applied?: number | null;
-  room_charges_billed: number;
-  room_excess_deduction: number;
-  deductible_applied: number;
-  exclusion_deduction: number;
-  total_non_eligible_amount: number;
-  net_eligible_amount: number;
-  waiting_period_days_required: number;
-  days_since_policy_inception: number;
-  is_waiting_period_violated: boolean;
-  is_exclusion_violated: boolean;
-  calculation_steps: string[];
-}
-
-export interface DiscrepancyItem {
-  finding_type: FindingType;
-  severity: FindingSeverity;
-  title: string;
-  description: string;
-  evidence_snippet?: string | null;
-  policy_reference?: string | null;
-  suggested_action?: string | null;
-}
-
-export interface PolicyLoopholeItem {
-  clause_reference: string;
-  loophole_type: string;
-  description: string;
-  potential_risk: string;
-  suggested_remedy: string;
-}
-
-export interface ComprehensiveAnalysisReport {
-  report_id?: number | null;
-  claim_id: number;
-  policy_id: number;
-  claimant_name: string;
-  policy_number: string;
-  verdict: AdvisoryVerdict;
-  recommendation: string;
-  overall_risk_score: number;
-  confidence_score: number;
-  executive_summary: string;
-  findings_count: number;
-  top_reasons: string[];
-  conditions_to_change_verdict: string[];
-  missing_documents: string[];
-  unresolved_issues: string[];
-  approved_clause_refs: string[];
-  calculations: CalculationSummary;
-  fraud_signals: DiscrepancyItem[];
-  policy_loopholes: PolicyLoopholeItem[];
-  human_review_required: boolean;
-  fallback_used: boolean;
-  fallback_reason?: string | null;
-  agent_trace: Record<string, unknown>;
+  successful_audits: number;
+  failed_audits: number;
+  results: BatchAuditResult[];
 }
 
 export interface ReportOverrideRequest {
-  final_verdict: AdvisoryVerdict;
+  final_verdict: string;
   adjudicator_name: string;
   justification: string;
 }
 
 export interface ReportOverrideResponse {
-  status: string;
   report_id: number;
-  claim_id: number;
-  original_verdict: string;
   final_verdict: string;
   adjudicator_name: string;
   justification: string;
-  timestamp: string;
+  message: string;
+}
+
+export interface AnalysisFinding {
+  finding_type: FindingType;
+  severity: FindingSeverity;
+  title: string;
+  description: string;
+  evidence?: string | null;
+  amount_impact?: number | null;
+}
+
+export interface ComprehensiveAnalysisReport {
+  claim_id: number;
+  report_id: number;
+  generated_at: string;
+  final_verdict: AdvisoryVerdict;
+  confidence_score: number;
+  fraud_risk_score: number;
+  executive_summary: string;
+  findings: AnalysisFinding[];
+  calculation_breakdown?: Record<string, unknown> | null;
+  clause_analysis?: Record<string, unknown> | null;
+}
+
+export interface ClaimAnalyzeResponse {
+  status: string;
+  message: string;
+  report?: ComprehensiveAnalysisReport | null;
 }
