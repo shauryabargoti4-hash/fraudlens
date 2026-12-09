@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useCallback } from 'react';
-import { APIClientError, apiClient, defaultRoleContext, type RoleContext } from '../services/apiClient';
+import { fetchHealth, fetchSystemStatus } from '../services/system';
+import { APIClientError, defaultRoleContext } from '../services/api';
 import type { SystemStatusResponse } from '../types/api';
 
 interface UseSystemStatusResult {
@@ -16,9 +16,9 @@ export function useSystemStatus(pollIntervalMs?: number): UseSystemStatusResult 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = async () => {
     try {
-      const result = await apiClient.getSystemStatus();
+      const result = await fetchSystemStatus(defaultRoleContext);
       setStatus(result);
       setError(null);
     } catch (err) {
@@ -27,14 +27,15 @@ export function useSystemStatus(pollIntervalMs?: number): UseSystemStatusResult 
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     fetchData();
     if (!pollIntervalMs) return;
     const interval = setInterval(fetchData, pollIntervalMs);
     return () => clearInterval(interval);
-  }, [fetchData, pollIntervalMs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pollIntervalMs]);
 
   return {
     status,
@@ -47,32 +48,34 @@ export function useSystemStatus(pollIntervalMs?: number): UseSystemStatusResult 
 
 export interface UseHealthCheckResult {
   isOnline: boolean;
+  health: Awaited<ReturnType<typeof fetchHealth>> | null;
   loading: boolean;
   error: string | null;
   refetch: () => void;
 }
 
 export function useHealthCheck(): UseHealthCheckResult {
-  const [isOnline, setIsOnline] = useState(false);
+  const [health, setHealth] = useState<UseHealthCheckResult['health']>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = async () => {
     try {
-      const health = await apiClient.getHealth(defaultRoleContext as RoleContext);
-      setIsOnline(health.status === 'healthy');
+      const result = await fetchHealth(defaultRoleContext);
+      setHealth(result);
       setError(null);
     } catch (err) {
-      setIsOnline(false);
       setError(err instanceof APIClientError ? err.message : 'Failed to reach backend');
+      setHealth(null);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  return { isOnline, loading, error, refetch: fetchData };
+  return { isOnline: health?.status === 'healthy', health, loading, error, refetch: fetchData };
 }

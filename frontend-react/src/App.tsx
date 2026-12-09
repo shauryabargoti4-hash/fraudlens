@@ -1,50 +1,54 @@
 import { useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import { ContributorMarquee } from './components/layout/ContributorMarquee';
+import { GlassNavigation, type ScreenKey } from './components/navigation/GlassNavigation';
+import { Overview } from './pages/Overview';
+import { DocumentAnalysis } from './pages/DocumentAnalysis';
+import { InvestigationHistory } from './pages/InvestigationHistory';
 
-export function App() {
-  const [ready] = useState(true);
-  if (!ready) return null;
+function App() {
+  const [activeScreen, setActiveScreen] = useState<ScreenKey>('overview');
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-600 text-white">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
-              </svg>
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold leading-tight">ClauseGuard</h1>
-              <p className="text-xs text-slate-500">Explainable AI Insurance Intelligence</p>
-            </div>
-          </div>
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
-            Foundation &middot; Dashboard coming soon
+    <div className="relative min-h-screen bg-neutral-50 text-black">
+      {/* Ambient background orbs — behind everything, never blurred over content */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10">
+        <div className="absolute -top-32 left-1/4 h-96 w-96 rounded-full bg-neutral-200/50 blur-3xl" />
+        <div className="absolute bottom-0 right-1/5 h-80 w-80 rounded-full bg-neutral-300/40 blur-3xl" />
+      </div>
+
+      <ContributorMarquee />
+
+      <header className="mx-auto flex max-w-7xl items-center justify-between px-6 py-6 md:px-8">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/70 bg-white/60 shadow-[0_4px_16px_rgba(0,0,0,0.08)] backdrop-blur-xl">
+            <ShieldCheck size={20} strokeWidth={1.75} />
           </span>
+          <div>
+            <p className="text-base font-semibold italic leading-tight tracking-tight">ClauseGuard</p>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-neutral-500">
+              Insurance Intelligence
+            </p>
+          </div>
         </div>
+        <p className="hidden text-xs text-neutral-400 md:block">Explainable AI · Fraud &amp; Loophole Detection</p>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-10">
-        <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
-          <h2 className="text-2xl font-semibold tracking-tight">React frontend foundation</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-            The isolated ClauseGuard React application is wired up and running on port 3000. It talks to
-            the existing FastAPI backend at <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">/api/v1</code>{' '}
-            using the same contract and RBAC headers as the Streamlit dashboard. Dashboard views will be
-            built on top of this foundation next.
-          </p>
-        </div>
+      <div className="mx-auto max-w-7xl px-4 pb-16 md:px-8">
+        <GlassNavigation activeScreen={activeScreen} onScreenChange={setActiveScreen} />
+      </div>
+
+      <main className="mx-auto max-w-7xl px-6 pb-20 md:px-8">
+        {activeScreen === 'overview' && <Overview onNavigate={setActiveScreen} />}
+        {activeScreen === 'document-analysis' && <DocumentAnalysis />}
+        {activeScreen === 'investigation-history' && <InvestigationHistory />}
       </main>
+
+      <footer className="border-t border-black/5 py-6">
+        <p className="text-center text-[11px] uppercase tracking-[0.2em] text-neutral-400">
+          ClauseGuard · Foundation build
+        </p>
+      </footer>
     </div>
   );
 }

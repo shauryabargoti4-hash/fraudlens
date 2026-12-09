@@ -3,6 +3,28 @@
 @tailwind utilities;
 
 body {
-  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-family: 'Helvetica Neue', Inter, system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Contributor marquee: continuous right-to-left loop, duplicated sequence */
+@keyframes marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee-track {
+  animation: marquee-scroll 28s linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+  }
 }

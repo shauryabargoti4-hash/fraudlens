@@ -2,30 +2,39 @@
 
 ## Product intent & audience
 
-- ClauseGuard: AI-powered insurance claim auditing tool. FastAPI backend + frontend UI.
-- Target use case: demo/exhibition (header-based RBAC with no real auth is acceptable for this audience).
-- Direction: build a new React frontend in isolation; Streamlit remains until parity, then retire as a separate step.
+- ClauseGuard: AI-powered insurance claim auditing tool. FastAPI backend + React frontend.
+- Target use case: demo/exhibition (header-based RBAC, no real auth).
+- Direction: new React frontend in `frontend-react/` replaces Streamlit; Streamlit remains until parity, then retire as a separate step.
+- Positioned as a "premium Apple-inspired insurance intelligence product" — not a generic AI dashboard.
 
 ## Brand personality & voice
 
-- No explicit branding observed in the repo so far.
+- Premium, editorial, Apple-inspired; crisp black typography on white, Swiss-style italic headings, Helvetica Neue/Inter.
+- Hero copy on Overview: "Clarity beyond the claim." with fraud/policy-contradiction/loophole supporting text.
 
 ## Visual design & UX direction
 
-- New frontend must mirror Streamlit flows: dashboard overview, document upload & search, claim analysis/audit report view.
-- RBAC UI pattern: role switcher state via `useRoleContext`; every API call sends `X-User-Role` / `X-User-Name` headers like `frontend/api_client.py`.
+- Strong visible glassmorphism: frosted panels/buttons with `backdrop-blur` on surfaces only, never on text; white background, ambient background orbs; 8px spacing system throughout.
+- Horizontal glass navigation of five numbered tabs (01–05) with icons and equal spacing, clear active state; horizontally scrollable on mobile; stacked sections, touch-friendly, no page overflow.
+- Contributor marquee: continuous right-to-left infinite loop at top (five names with dot separators), pauses on hover, disabled under reduced-motion.
+- Live tabs: Overview, Document Analysis, Investigation History. Fraud Detection and Policy Intelligence are visible but rendered as disabled placeholders — no fake functionality for unfinished sections.
+- Consistent loading, empty, error (with retry), and success states across screens.
 
 ## Decisions, constraints & rationale
 
-- Backend (unchanged, read-only reference): FastAPI + Uvicorn, `backend/main.py`, port 8000, routers under `backend/api/v1/endpoints/`, prefix `/api/v1`, Swagger at `/docs`. SQLite at `./storage/clauseguard.db` — not Supabase/Postgres, do not migrate.
-- API surface: policy CRUD + clause extraction; claim CRUD, analyze, batch-audit, analysis, verdict override; document upload/search/ask/chunks; report PDF export + override; health/status/reset-demo. PDF export returns binary — not plain JSON.
-- Pipeline: PDF parsing (PyMuPDF/pdfplumber/pytesseract OCR), chunking, embeddings (Gemini or mock), ChromaDB; LangGraph analysis chain (retrieval → rule extraction → reviewer gate → analyzer → recommendation gate → report persistence).
-- Repo protection (hard constraint): never modify `backend/`, `streamlit_app.py`, `frontend/`, API routes/schemas, SQLite DB, Dockerfiles, docker-compose.yml, `requirements.txt`, ML/LangGraph workflows; no deletions/renames; changes only inside `frontend-react/`.
-- Approved architecture: `frontend-react/` with React 18 + Vite 5 + TypeScript + Tailwind CSS 3 + lucide-react, own `package.json`; Vite dev server pinned to port 3000 (CORS already allows it). API base `http://127.0.0.1:8000/api/v1`, overridable via `VITE_CLAUSEGUARD_API_URL`.
-- Foundation built and verified (tsc + production build pass): config in `src/config.ts`; typed schemas in `src/types/api.ts` mirroring real Pydantic schemas and exact enum values; centralized `src/services/apiClient.ts` mirroring Streamlit client's endpoints, headers, and error handling — no invented endpoints/fields; hooks `useSystemStatus`, `useRoleContext`. Empty `components/`, `pages/`, `assets/` dirs pending first views (tooling drops empty dirs).
-- Incremental approach: foundation first, dashboard views next — not yet implemented.
+- Backend (read-only reference): FastAPI + Uvicorn, port 8000, prefix `/api/v1`, Swagger at `/docs`. SQLite at `./storage/clauseguard.db` — do not migrate.
+- Hard constraint: only modify `frontend-react/`; never touch `backend/`, `frontend/`, `streamlit_app.py`, `storage/`, `sample_data/`, `scripts/`, `tests/`, `requirements.txt`, Dockerfiles, docker-compose, ML/LangGraph workflows; no deletions/renames.
+- Stack: React 18 + Vite 5 + TypeScript + Tailwind CSS 3 + lucide-react; Vite dev server on port 3000; API base via `VITE_API_BASE_URL` (default `http://127.0.0.1:8000/api/v1`); RBAC via `X-User-Role`/`X-User-Name` headers on every call.
+- Architecture: typed schemas in `src/types/api.ts` mirroring Pydantic schemas; centralized service layer (`services/api.ts`, `system.ts`, `documents.ts`, `claims.ts`, `reports.ts`) with `getJson`/`postJson`/`putJson`/`delJson`; components organized under `layout/`, `glass/`, `navigation/`, `dashboard/`, `documents/`, `investigations/`. Original foundation `apiClient.ts` was removed as superseded by the service modules.
+- Built and verified (tsc + production build pass), all three screens implemented with real data only:
+  - Overview: hero, key metrics + system health from `/system/status`, risk distribution + recent activity from real claims, working quick actions.
+  - Document Analysis: drag-and-drop upload with progress, validation matching backend types + 25 MB limit, Claim/Policy ID association; semantic search; grounded Q&A showing real answers, citations, page refs, match scores.
+  - Investigation History: searchable/filterable claims table, audit report view (verdict, risk/confidence, calculations, fraud signals, loopholes, missing docs, verdict-change conditions), run analysis triggers real LangGraph pipeline, PDF export via real endpoint.
+- Endpoint integration status: working — health, system status, claims list, claim analyze + fetch analysis, document upload/search/ask, PDF export by claim. Not wired (service layer already covers): policy CRUD, batch audit, verdict override, per-report PDF export, chunk listing, demo reset.
+- Upload constraints: PDF/TXT/PNG/JPG/JPEG/TIFF, 25 MB max (client-side + backend validation).
 
 ## Open questions & assumptions
 
-- Next step pending user go-ahead: build dashboard views (system overview, upload & search, audit report) on the new foundation.
-- Unresolved: whether/when to remove Streamlit and its docker-compose service; auth story beyond header-based RBAC; any specific visual/brand preferences (none expressed yet).
+- Unbuilt tabs (Fraud Detection, Policy Intelligence) await a future phase; verify remaining endpoints then.
+- Unresolved: whether/when to remove Streamlit and its docker-compose service; auth story beyond header-based RBAC.
+- Contributor marquee spelling taken verbatim from user ("VEDANT POPLAITKAR") — confirm if uncertain.
